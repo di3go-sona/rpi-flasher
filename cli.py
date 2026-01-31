@@ -9,6 +9,7 @@ import click
 import shutil
 import tempfile
 import subprocess
+import yaml
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
@@ -218,16 +219,23 @@ def prepare_image(image_path, url, verbose):
 def build(image, url, template_paths, values, output, verbose):
     """Build a configured DietPi image"""
     try:
-        if not image and not url:
-            CONSOLE.print("[red]✗[/red] Either --image or --url must be specified")
-            sys.exit(1)
+        # Load configuration from values file
+        config = ImageConfig.from_yaml(values)
+        
+        # Determine effective URL (CLI flag overrides config)
+        effective_url = url if url else config.url
+
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
             sys.exit(1)
+            
+        if not image and not effective_url:
+            CONSOLE.print("[red]✗[/red] Either --image, --url, or a url in config must be specified")
+            sys.exit(1)
         
-        config = ImageConfig.from_yaml(values)
-        
-        base_image = prepare_image(image, url, verbose)
+        # If image is provided, ignore URL. Otherwise use effective URL
+        use_url = None if image else effective_url
+        base_image = prepare_image(image, use_url, verbose)
         
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
@@ -272,11 +280,18 @@ def build(image, url, template_paths, values, output, verbose):
 def flash(image, url, template_paths, values, dev, output, verbose, yes):
     """Build and flash a configured DietPi image to a device"""
     try:
-        if not image and not url:
-            CONSOLE.print("[red]✗[/red] Either --image or --url must be specified")
-            sys.exit(1)
+        # Load configuration from values file
+        config = ImageConfig.from_yaml(values)
+        
+        # Determine effective URL (CLI flag overrides config)
+        effective_url = url if url else config.url
+
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
+            sys.exit(1)
+            
+        if not image and not effective_url:
+            CONSOLE.print("[red]✗[/red] Either --image, --url, or a url in config must be specified")
             sys.exit(1)
         
         if not yes:
@@ -284,8 +299,9 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             if not click.confirm("Continue?"):
                 return
         
-        config = ImageConfig.from_yaml(values)
-        base_image = prepare_image(image, url, verbose)
+        # If image is provided, ignore URL. Otherwise use effective URL
+        use_url = None if image else effective_url
+        base_image = prepare_image(image, use_url, verbose)
         
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
