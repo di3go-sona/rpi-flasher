@@ -182,9 +182,15 @@ class Image(BaseModel):
             
             fat_fs.remove(config_file_path)
             
+            if verbose:
+                CONSOLE.print(f"[cyan]→[/cyan] Writing template to {config_file_path}")
+            
             with fat_fs.open(config_file_path, 'wb') as config_file:
                 rendered_config = self.render_config(True)
                 config_file.write(rendered_config.encode('utf-8'))
+            
+            if verbose:
+                CONSOLE.print(f"[green]✓[/green] Written template to {config_file_path}")
 
         if verbose:
             CONSOLE.print(f"[green]✓[/green] Written image with configuration to {self._processed_path}")
