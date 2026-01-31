@@ -114,10 +114,16 @@ def templates():
         
         for template_file in sorted(template_files):
             with open(template_file, 'r') as f:
-                first_line = f.readline().strip()
+                content = f.read(1024) # Read first chunk
                 target_file = "Unknown"
-                if first_line.startswith('#'):
-                    target_file = first_line.lstrip('#').strip()
+                try:
+                    parts = content.split('\n---\n', 1)
+                    if len(parts) >= 2:
+                        frontmatter = yaml.safe_load(parts[0])
+                        if frontmatter and 'path' in frontmatter:
+                            target_file = frontmatter['path']
+                except Exception:
+                    pass
             
             table.add_row(
                 template_file.stem,

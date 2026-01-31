@@ -102,19 +102,41 @@ class ConfigBuilder:
     def __init__(self, config: ImageConfig, template_path: str = None):
         self.config = config
         self.template_path = template_path or os.path.join(TEMPLATES_FOLDER, 'dietpi.txt.j2')
-    
+        self._target_path = None
+        self._template_content = None
+        self._parse_template()
+
+    def _parse_template(self):
+        with open(self.template_path, 'r') as file:
+            content = file.read()
+            
+        parts = content.split('\n---\n', 1)
+        if len(parts) < 2:
+             raise ValueError(f"Template {self.template_path} is missing frontmatter separator '---'")
+             
+        frontmatter_raw = parts[0]
+        self._template_content = parts[1]
+        
+        try:
+            frontmatter = yaml.safe_load(frontmatter_raw)
+            if not frontmatter or 'path' not in frontmatter:
+                 raise ValueError("Frontmatter missing 'path' key")
+            self._target_path = frontmatter['path'].strip().lstrip('/')
+        except yaml.YAMLError as e:
+             raise ValueError(f"Invalid YAML in frontmatter: {e}")
+
     def _get_pubkey(self) -> str:
         pubkey_path = os.path.join(os.path.expanduser('~'), '.ssh', 'id_rsa.pub')
         if not os.path.exists(pubkey_path):
             return ""
         with open(pubkey_path, 'r') as file:
             return file.read().strip()
+    
+    def get_target_path(self) -> str:
+        return self._target_path
             
     def render(self) -> str:
-        with open(self.template_path, 'r') as file:
-            template_str = file.read()
-            
-        template = jinja2.Template(template_str)
+        template = jinja2.Template(self._template_content)
         return template.render(
             hostname=self.config.hostname,
             password=self.config.password,
@@ -141,8 +163,9 @@ class ImageProcessor:
         
         builder = ConfigBuilder(config, template_path)
         rendered_config = builder.render()
+        target_file = builder.get_target_path()
 
-        ImageProcessor._inject_file(final_path, 'dietpi.txt', rendered_config, log_callback)
+        ImageProcessor._inject_file(final_path, target_file, rendered_config, log_callback)
         
         return final_path
 
