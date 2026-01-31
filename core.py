@@ -20,7 +20,7 @@ TEMPLATES_FOLDER = os.path.join(os.path.dirname(__file__), 'templates')
 TMP_FOLDER = os.environ.get('TMP_FOLDER', tempfile.gettempdir())
 
 class ImageConfig(BaseModel):
-    image_name: str
+    url: str
     password: str
     address: str
     mask: str
