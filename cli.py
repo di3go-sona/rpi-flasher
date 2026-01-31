@@ -6,10 +6,7 @@ RPI Flasher CLI - A command-line tool for managing Raspberry Pi DietPi images
 import os
 import sys
 import click
-import yaml
-import lzma
 import shutil
-import requests
 import tempfile
 import subprocess
 from pathlib import Path
@@ -17,15 +14,23 @@ from rich.console import Console
 from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, DownloadColumn, TransferSpeedColumn, TimeRemainingColumn, BarColumn
 
-from configbuild import (
-    Image, 
+from core import (
     ImageConfig, 
-    Tools, 
-    DIETPI_ISO_URL, 
+    Downloader, 
+    ArchiveManager, 
+    ImageProcessor, 
+    DiskManager, 
+    Repository,
     TEMPLATES_FOLDER, 
-    TMP_FOLDER,
-    CONSOLE
+    TMP_FOLDER
 )
+
+CONSOLE = Console()
+
+def get_progress_callback(task_id, progress):
+    def callback(current, total):
+        progress.update(task_id, completed=current, total=total)
+    return callback
 
 @click.group()
 @click.version_option(version='1.0.0')
@@ -33,22 +38,39 @@ def cli():
     """RPI Flasher - A tool for building and flashing Raspberry Pi DietPi images"""
     pass
 
-
 @cli.command()
 def images():
     """List available DietPi images"""
     try:
-        Tools.print_available_images()
+        table = Table(title="Available DietPi Images")
+        table.add_column("Device", no_wrap=True)
+        table.add_column("Architecture")
+        table.add_column("Distro")
+        table.add_column("Image URL")
+
+        for device, arch, distro, url in Repository.list_images():
+            table.add_row(device, arch, distro, url)
+
+        CONSOLE.print(table)
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
         sys.exit(1)
-
 
 @cli.command()
 def devices():
     """List connected storage devices"""
     try:
-        Tools.print_disks()
+        table = Table(title="Connected Storage Devices")
+        table.add_column("Device", no_wrap=True)
+        table.add_column("Size")
+        table.add_column("Model")
+        table.add_column("Type")
+
+        for name, size, dtype, path in DiskManager.list_disks():
+            table.add_row(name, size, dtype, path)
+
+        CONSOLE.print(table)
+
     except NotImplementedError as e:
         CONSOLE.print(f"[red]✗[/red] {e}")
         sys.exit(1)
@@ -79,16 +101,14 @@ def templates():
         table.add_column("Target File")
         
         for template_file in sorted(template_files):
-            # Read first line to get target path
             with open(template_file, 'r') as f:
                 first_line = f.readline().strip()
                 target_file = "Unknown"
                 if first_line.startswith('#'):
-                    # Extract path from comment like "# /dietpi.txt"
                     target_file = first_line.lstrip('#').strip()
             
             table.add_row(
-                template_file.stem,  # Name without .j2 extension
+                template_file.stem,
                 str(template_file),
                 target_file
             )
@@ -101,32 +121,75 @@ def templates():
 
 @cli.command()
 @click.option('--url', required=True, help='URL to download image from')
-@click.option('--output', type=click.Path(), help='Local path to save the image (optional, defaults to temp folder)')
+@click.option('--output', type=click.Path(), help='Local path to save the image')
 def download(url, output):
     """Download a DietPi image from URL"""
     try:
-        if output:
-            download_path = output
-        else:
-            # Extract filename from URL
-            filename = url.split('/')[-1]
-            download_path = os.path.join(TMP_FOLDER, filename)
+        filename = url.split('/')[-1]
+        download_path = output if output else os.path.join(TMP_FOLDER, filename)
         
-        # Ensure parent directory exists
         os.makedirs(os.path.dirname(os.path.abspath(download_path)), exist_ok=True)
         
         if os.path.exists(download_path):
             CONSOLE.print(f"[yellow]![/yellow] File already exists at {download_path}")
             if not click.confirm("Overwrite?"):
-                CONSOLE.print("[yellow]![/yellow] Download cancelled")
                 return
         
         CONSOLE.print(f"[cyan]→[/cyan] Downloading from {url}")
         
-        response = requests.get(url, stream=True)
+        with Progress(
+            SpinnerColumn(),
+            "[progress.description]{task.description}",
+            BarColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeRemainingColumn(),
+            console=CONSOLE,
+        ) as progress:
+            task = progress.add_task(f"[cyan]Downloading", total=None)
+            Downloader.download(url, download_path, get_progress_callback(task, progress))
+            
+        CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
+    
+    except Exception as e:
+        CONSOLE.print(f"[red]✗[/red] Error: {e}")
+        sys.exit(1)
+
+def prepare_image(image_path, url, verbose):
+    """Helper to get a local image path from either a local path or URL"""
+    if url:
+        if verbose:
+            CONSOLE.print(f"[cyan]→[/cyan] Downloading image from {url}")
         
-        if response.status_code == 200:
-            total_size = int(response.headers.get('content-length', 0))
+        filename = url.split('/')[-1]
+        download_path = os.path.join(TMP_FOLDER, filename)
+        
+        if not os.path.exists(download_path):
+            with Progress(
+                SpinnerColumn(),
+                "[progress.description]{task.description}",
+                BarColumn(),
+                DownloadColumn(),
+                TransferSpeedColumn(),
+                TimeRemainingColumn(),
+                console=CONSOLE,
+            ) as progress:
+                task = progress.add_task(f"[cyan]Downloading", total=None)
+                Downloader.download(url, download_path, get_progress_callback(task, progress))
+            
+            if verbose:
+                CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
+        elif verbose:
+            CONSOLE.print(f"[green]✓[/green] Image already downloaded at {download_path}")
+        
+        image_path = download_path
+
+    # Extract if needed
+    if image_path.endswith('.xz'):
+        extracted_path = image_path.replace('.xz', '')
+        if not os.path.exists(extracted_path):
+            if verbose:
+                CONSOLE.print(f"[cyan]→[/cyan] Extracting image")
             
             with Progress(
                 SpinnerColumn(),
@@ -137,104 +200,59 @@ def download(url, output):
                 TimeRemainingColumn(),
                 console=CONSOLE,
             ) as progress:
-                task = progress.add_task(f"[cyan]Downloading", total=total_size)
-                
-                with open(download_path, 'wb') as file:
-                    for chunk in response.iter_content(chunk_size=8192):
-                        file.write(chunk)
-                        progress.update(task, advance=len(chunk))
+                # File size unknown usually for lzma stream unless we seek
+                task = progress.add_task(f"[cyan]Extracting", total=None) 
+                ArchiveManager.extract_xz(image_path, extracted_path, get_progress_callback(task, progress))
             
-            CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
-        else:
-            raise Exception(f"Failed to download. Status code: {response.status_code}")
+            if verbose:
+                CONSOLE.print(f"[green]✓[/green] Extracted to {extracted_path}")
+        elif verbose:
+            CONSOLE.print(f"[green]✓[/green] Image already extracted at {extracted_path}")
+            
+        return extracted_path
     
-    except Exception as e:
-        CONSOLE.print(f"[red]✗[/red] Error: {e}")
-        sys.exit(1)
+    return image_path
 
 
 @cli.command()
 @click.option('--image', type=click.Path(exists=True), help='Path to local image file')
 @click.option('--url', help='URL to download image from')
-@click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path (can be specified multiple times)')
+@click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path')
 @click.option('--values', type=click.Path(exists=True), required=True, help='Path to values YAML file')
 @click.option('--output', type=click.Path(), help='Output path for processed image')
 @click.option('-v', '--verbose', is_flag=True, help='Verbose output')
 def build(image, url, template_paths, values, output, verbose):
     """Build a configured DietPi image"""
     try:
-        # Validate inputs
         if not image and not url:
             CONSOLE.print("[red]✗[/red] Either --image or --url must be specified")
             sys.exit(1)
-        
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
             sys.exit(1)
         
-        # Load configuration from values file
         config = ImageConfig.from_yaml(values)
         
-        # Download if URL is provided
-        if url:
-            if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Downloading image from {url}")
-            
-            filename = url.split('/')[-1]
-            download_path = os.path.join(TMP_FOLDER, filename)
-            
-            if not os.path.exists(download_path):
-                response = requests.get(url, stream=True)
-                if response.status_code == 200:
-                    total_size = int(response.headers.get('content-length', 0))
-                    
-                    with Progress(
-                        SpinnerColumn(),
-                        "[progress.description]{task.description}",
-                        BarColumn(),
-                        DownloadColumn(),
-                        TransferSpeedColumn(),
-                        TimeRemainingColumn(),
-                        console=CONSOLE,
-                    ) as progress:
-                        task = progress.add_task(f"[cyan]Downloading", total=total_size)
-                        
-                        with open(download_path, 'wb') as file:
-                            for chunk in response.iter_content(chunk_size=8192):
-                                file.write(chunk)
-                                progress.update(task, advance=len(chunk))
-                    
-                    if verbose:
-                        CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
-                else:
-                    raise Exception(f"Failed to download. Status code: {response.status_code}")
-            elif verbose:
-                CONSOLE.print(f"[green]✓[/green] Image already downloaded at {download_path}")
-            
-            image = download_path
+        base_image = prepare_image(image, url, verbose)
         
-        # Create Image instance
-        img = Image(config=config)
-        img._download_path = image
-        
-        # Extract if needed
-        if image.endswith('.xz'):
-            if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Extracting image")
-            img.extract(verbose=verbose)
-        else:
-            img._extracted_path = image
-        
-        # Process the image
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Processing image")
         
-        if output:
-            img._processed_path = output
+        def log(msg):
+             if verbose: CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+
+        # Pick first template if multiple provided, or default
+        tpl = template_paths[0] if template_paths else None
         
-        img.process(verbose=verbose)
+        final_path = ImageProcessor.configure_image(
+            base_image, 
+            config, 
+            output_path=output,
+            template_path=tpl,
+            log_callback=log
+        )
         
-        CONSOLE.print(f"[green]✓[/green] Built image: {img._processed_path}")
+        CONSOLE.print(f"[green]✓[/green] Built image: {final_path}")
     
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
@@ -247,7 +265,7 @@ def build(image, url, template_paths, values, output, verbose):
 @cli.command()
 @click.option('--image', type=click.Path(exists=True), help='Path to local image file')
 @click.option('--url', help='URL to download image from')
-@click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path (can be specified multiple times)')
+@click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path')
 @click.option('--values', type=click.Path(exists=True), required=True, help='Path to values YAML file')
 @click.option('--dev', required=True, help='Device path to flash to (e.g., /dev/disk4)')
 @click.option('--output', type=click.Path(), help='Output path for processed image (optional)')
@@ -256,109 +274,68 @@ def build(image, url, template_paths, values, output, verbose):
 def flash(image, url, template_paths, values, dev, output, verbose, yes):
     """Build and flash a configured DietPi image to a device"""
     try:
-        # Validate inputs
         if not image and not url:
             CONSOLE.print("[red]✗[/red] Either --image or --url must be specified")
             sys.exit(1)
-        
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
             sys.exit(1)
         
-        # Confirm before flashing
         if not yes:
             CONSOLE.print(f"[yellow]![/yellow] This will overwrite all data on {dev}")
             if not click.confirm("Continue?"):
-                CONSOLE.print("[yellow]![/yellow] Flash cancelled")
                 return
         
-        # Load configuration from values file
         config = ImageConfig.from_yaml(values)
+        base_image = prepare_image(image, url, verbose)
         
-        # Download if URL is provided
-        if url:
-            if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Downloading image from {url}")
-            
-            filename = url.split('/')[-1]
-            download_path = os.path.join(TMP_FOLDER, filename)
-            
-            if not os.path.exists(download_path):
-                response = requests.get(url, stream=True)
-                if response.status_code == 200:
-                    total_size = int(response.headers.get('content-length', 0))
-                    
-                    with Progress(
-                        SpinnerColumn(),
-                        "[progress.description]{task.description}",
-                        BarColumn(),
-                        DownloadColumn(),
-                        TransferSpeedColumn(),
-                        TimeRemainingColumn(),
-                        console=CONSOLE,
-                    ) as progress:
-                        task = progress.add_task(f"[cyan]Downloading", total=total_size)
-                        
-                        with open(download_path, 'wb') as file:
-                            for chunk in response.iter_content(chunk_size=8192):
-                                file.write(chunk)
-                                progress.update(task, advance=len(chunk))
-                    
-                    if verbose:
-                        CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
-                else:
-                    raise Exception(f"Failed to download. Status code: {response.status_code}")
-            elif verbose:
-                CONSOLE.print(f"[green]✓[/green] Image already downloaded at {download_path}")
-            
-            image = download_path
-        
-        # Create Image instance
-        img = Image(config=config)
-        img._download_path = image
-        
-        # Extract if needed
-        if image.endswith('.xz'):
-            if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Extracting image")
-            img.extract(verbose=verbose)
-        else:
-            img._extracted_path = image
-        
-        # Process the image
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Processing image")
+            
+        def log(msg):
+             if verbose: CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+             
+        # Pick first template if multiple provided, or default
+        tpl = template_paths[0] if template_paths else None
+
+        final_path = ImageProcessor.configure_image(
+            base_image, 
+            config, 
+            output_path=output,
+            template_path=tpl,
+            log_callback=log
+        )
         
-        if output:
-            img._processed_path = output
-        
-        img.process(verbose=verbose)
-        
-        # Unmount any mounted partitions
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Unmounting device partitions")
-        img._unmount_partitions(dev)
+        DiskManager.unmount(dev)
         
-        # Flash to device - handle permission errors
         try:
             if verbose:
                 CONSOLE.print(f"[cyan]→[/cyan] Flashing to {dev}")
-            img.flash(dev, verbose=verbose)
+            
+            with Progress(
+                SpinnerColumn(),
+                "[progress.description]{task.description}",
+                BarColumn(),
+                TransferSpeedColumn(),
+                TimeRemainingColumn(),
+                console=CONSOLE,
+            ) as progress:
+                # Use total size from file
+                total = os.path.getsize(final_path)
+                task = progress.add_task(f"[cyan]Flashing", total=total)
+                DiskManager.flash(final_path, dev, get_progress_callback(task, progress))
+                
             CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
         
         except PermissionError:
-            # Need sudo privileges - re-execute with sudo
             CONSOLE.print(f"[yellow]![/yellow] Root privileges required for flashing to {dev}")
             CONSOLE.print(f"[cyan]→[/cyan] Requesting sudo access...")
             
-            # Build the sudo command to run dd
-            if not os.path.exists(img._processed_path):
-                raise Exception(f"Processed image not found: {img._processed_path}")
-            
-            # Use sudo dd to flash the image
             dd_command = [
                 'sudo', 'dd',
-                f'if={img._processed_path}',
+                f'if={final_path}',
                 f'of={dev}',
                 'bs=4M',
                 'status=progress',
@@ -381,7 +358,6 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             import traceback
             traceback.print_exc()
         sys.exit(1)
-
 
 if __name__ == '__main__':
     cli()
