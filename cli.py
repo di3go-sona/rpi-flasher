@@ -11,6 +11,7 @@ import lzma
 import shutil
 import requests
 import tempfile
+import subprocess
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
@@ -338,12 +339,41 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             CONSOLE.print(f"[cyan]→[/cyan] Unmounting device partitions")
         img._unmount_partitions(dev)
         
-        # Flash to device
-        if verbose:
-            CONSOLE.print(f"[cyan]→[/cyan] Flashing to {dev}")
-        img.flash(dev, verbose=verbose)
+        # Flash to device - handle permission errors
+        try:
+            if verbose:
+                CONSOLE.print(f"[cyan]→[/cyan] Flashing to {dev}")
+            img.flash(dev, verbose=verbose)
+            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
         
-        CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+        except PermissionError:
+            # Need sudo privileges - re-execute with sudo
+            CONSOLE.print(f"[yellow]![/yellow] Root privileges required for flashing to {dev}")
+            CONSOLE.print(f"[cyan]→[/cyan] Requesting sudo access...")
+            
+            # Build the sudo command to run dd
+            if not os.path.exists(img._processed_path):
+                raise Exception(f"Processed image not found: {img._processed_path}")
+            
+            # Use sudo dd to flash the image
+            dd_command = [
+                'sudo', 'dd',
+                f'if={img._processed_path}',
+                f'of={dev}',
+                'bs=4M',
+                'status=progress',
+                'conv=fsync'
+            ]
+            
+            if verbose:
+                CONSOLE.print(f"[cyan]→[/cyan] Running: {' '.join(dd_command)}")
+            
+            result = subprocess.run(dd_command)
+            
+            if result.returncode == 0:
+                CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+            else:
+                raise Exception(f"Flash failed with exit code {result.returncode}")
     
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
