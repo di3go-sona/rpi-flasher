@@ -221,9 +221,9 @@ class DiskManager:
     @staticmethod
     def unmount(device_path: str):
         if platform.system() == "Linux":
-            subprocess.run(['umount', f"{device_path}*"], check=False)
+            subprocess.run(['umount', f"{device_path}*"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif platform.system() == "Darwin":
-            subprocess.run(['diskutil', 'unmountDisk', device_path], check=False)
+            subprocess.run(['diskutil', 'unmountDisk', device_path], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     @staticmethod
     def flash(source_path: str, device_path: str, progress_callback: Optional[Callable[[int, int], None]] = None):

@@ -27,6 +27,18 @@ from core import (
 
 CONSOLE = Console()
 
+def create_progress(transient=False):
+    return Progress(
+        SpinnerColumn(),
+        "[progress.description]{task.description}",
+        BarColumn(),
+        DownloadColumn(),
+        TransferSpeedColumn(),
+        TimeRemainingColumn(),
+        console=CONSOLE,
+        transient=transient,
+    )
+
 def get_progress_callback(task_id, progress):
     def callback(current, total):
         progress.update(task_id, completed=current, total=total)
@@ -137,15 +149,7 @@ def download(url, output):
         
         CONSOLE.print(f"[cyan]→[/cyan] Downloading from {url}")
         
-        with Progress(
-            SpinnerColumn(),
-            "[progress.description]{task.description}",
-            BarColumn(),
-            DownloadColumn(),
-            TransferSpeedColumn(),
-            TimeRemainingColumn(),
-            console=CONSOLE,
-        ) as progress:
+        with create_progress() as progress:
             task = progress.add_task(f"[cyan]Downloading", total=None)
             Downloader.download(url, download_path, get_progress_callback(task, progress))
             
@@ -165,15 +169,7 @@ def prepare_image(image_path, url, verbose):
         download_path = os.path.join(TMP_FOLDER, filename)
         
         if not os.path.exists(download_path):
-            with Progress(
-                SpinnerColumn(),
-                "[progress.description]{task.description}",
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                TimeRemainingColumn(),
-                console=CONSOLE,
-            ) as progress:
+            with create_progress() as progress:
                 task = progress.add_task(f"[cyan]Downloading", total=None)
                 Downloader.download(url, download_path, get_progress_callback(task, progress))
             
@@ -191,15 +187,7 @@ def prepare_image(image_path, url, verbose):
             if verbose:
                 CONSOLE.print(f"[cyan]→[/cyan] Extracting image")
             
-            with Progress(
-                SpinnerColumn(),
-                "[progress.description]{task.description}",
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                TimeRemainingColumn(),
-                console=CONSOLE,
-            ) as progress:
+            with create_progress() as progress:
                 # File size unknown usually for lzma stream unless we seek
                 task = progress.add_task(f"[cyan]Extracting", total=None) 
                 ArchiveManager.extract_xz(image_path, extracted_path, get_progress_callback(task, progress))
@@ -236,10 +224,14 @@ def build(image, url, template_paths, values, output, verbose):
         base_image = prepare_image(image, url, verbose)
         
         if verbose:
-            CONSOLE.print(f"[cyan]→[/cyan] Processing image")
+            CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
         
         def log(msg):
-             if verbose: CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+             if verbose: 
+                if "Successfully" in msg or "Written" in msg:
+                     CONSOLE.print(f"[green]✓[/green] {msg}")
+                else: 
+                     CONSOLE.print(f"[cyan]→[/cyan] {msg}")
 
         # Pick first template if multiple provided, or default
         tpl = template_paths[0] if template_paths else None
@@ -252,7 +244,7 @@ def build(image, url, template_paths, values, output, verbose):
             log_callback=log
         )
         
-        CONSOLE.print(f"[green]✓[/green] Built image: {final_path}")
+        CONSOLE.print(f"[green]✓[/green] Configured image at {final_path}")
     
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
@@ -290,10 +282,14 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
         base_image = prepare_image(image, url, verbose)
         
         if verbose:
-            CONSOLE.print(f"[cyan]→[/cyan] Processing image")
+            CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
             
         def log(msg):
-             if verbose: CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+             if verbose:
+                if "Successfully" in msg or "Written" in msg:
+                     CONSOLE.print(f"[green]✓[/green] {msg}")
+                else: 
+                     CONSOLE.print(f"[cyan]→[/cyan] {msg}")
              
         # Pick first template if multiple provided, or default
         tpl = template_paths[0] if template_paths else None
@@ -309,19 +305,14 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Unmounting device partitions")
         DiskManager.unmount(dev)
+        if verbose:
+            CONSOLE.print(f"[green]✓[/green] Device unmounted")
         
         try:
             if verbose:
                 CONSOLE.print(f"[cyan]→[/cyan] Flashing to {dev}")
             
-            with Progress(
-                SpinnerColumn(),
-                "[progress.description]{task.description}",
-                BarColumn(),
-                TransferSpeedColumn(),
-                TimeRemainingColumn(),
-                console=CONSOLE,
-            ) as progress:
+            with create_progress(transient=True) as progress:
                 # Use total size from file
                 total = os.path.getsize(final_path)
                 task = progress.add_task(f"[cyan]Flashing", total=total)
@@ -330,7 +321,7 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
         
         except PermissionError:
-            CONSOLE.print(f"[yellow]![/yellow] Root privileges required for flashing to {dev}")
+            CONSOLE.print(f"[yellow]→[/yellow] Root privileges required for flashing to {dev}")
             CONSOLE.print(f"[cyan]→[/cyan] Requesting sudo access...")
             
             dd_command = [
@@ -343,14 +334,46 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             ]
             
             if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Running: {' '.join(dd_command)}")
+                CONSOLE.print(f"[cyan]→[/cyan] Flashing with elevated privileges...")
             
-            result = subprocess.run(dd_command)
-            
-            if result.returncode == 0:
-                CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
-            else:
-                raise Exception(f"Flash failed with exit code {result.returncode}")
+            # Start a new persistent progress bar for sudo dd
+            with create_progress() as progress:
+                total_size = os.path.getsize(final_path)
+                task = progress.add_task(f"[cyan]Flashing", total=total_size)
+                
+                process = subprocess.Popen(
+                    dd_command, 
+                    stderr=subprocess.PIPE, 
+                    universal_newlines=True
+                )
+                
+                # Parse dd output which uses \r for progress updates
+                buffer = ""
+                while True:
+                    char = process.stderr.read(1)
+                    if not char and process.poll() is not None:
+                        break
+                    
+                    if char in ('\r', '\n'):
+                        if buffer:
+                            # Try to extract bytes transferred
+                            # Example: 104857600 bytes (105 MB, 100 MiB) transferred...
+                            try:
+                                parts = buffer.strip().split()
+                                if len(parts) > 0 and parts[0].isdigit() and "bytes" in buffer:
+                                    bytes_done = int(parts[0])
+                                    progress.update(task, completed=bytes_done)
+                            except (ValueError, IndexError):
+                                pass
+                            buffer = ""
+                    else:
+                        buffer += char
+
+                if process.returncode == 0:
+                    progress.update(task, completed=total_size)
+                    CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+                else:
+                    raise Exception(f"Flash failed with exit code {process.returncode}")
     
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
