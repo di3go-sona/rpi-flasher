@@ -1,4 +1,7 @@
 import os
+import warnings
+# Suppress pkg_resources deprecation warning from fs
+warnings.filterwarnings("ignore", category=UserWarning, module="fs")
 import fs
 import lzma
 import yaml
