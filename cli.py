@@ -296,34 +296,17 @@ def flash(image, url, template_paths, config_path, dev, output, yes):
         with task_status(f"Unmounting {effective_dev}"):
             DiskManager.unmount(effective_dev)
         
-        try:
-            with task_progress(transient=True) as progress:
-                # Use total size from file
-                total = os.path.getsize(final_path)
-                task = progress.add_task(f"[cyan]Flashing to {effective_dev}", total=total)
-                DiskManager.flash(final_path, effective_dev, update_progress_callback(task, progress))
-                
-            log_success(f"Successfully flashed to {effective_dev}")
-        
-        except PermissionError:
-            log_warning(f"Root privileges required for flashing to {effective_dev}")
+
+        with task_progress(transient=True) as progress:
+            # Use total size from file
+            total = os.path.getsize(final_path)
+            task = progress.add_task(f"[cyan]Flashing to {effective_dev}", total=total)
+            DiskManager.flash(final_path, effective_dev, update_progress_callback(task, progress))
             
-            try:
-                # Re-run the script with sudo
-                log_info(f"Relaunching with sudo...")
-                
-                # Construct command with sudo
-                cmd = ['sudo', sys.executable] + sys.argv
-                
-                # We need to run this interactively to allow password prompt
-                ret = subprocess.call(cmd)
-                
-                if ret != 0:
-                   sys.exit(ret)
-                   
-            except Exception as e:
-                 log_error(f"Failed to elevate privileges: {e}")
-                 sys.exit(1)
+        log_success(f"Successfully flashed to {effective_dev}")
+    
+
+            
             
             # REMOVED: SUDO DD FALLBACK
             # as per user request to not use dd and just open file

@@ -192,7 +192,6 @@ class ImageProcessor:
                     rendered_config = builder.render()
                     target_file = builder.get_target_path()
                     
-                    log_info(f"Applying template: {os.path.basename(builder.template_path)} -> {target_file}")
                     ImageProcessor._inject_file(final_path, target_file, rendered_config)
                 except Exception as e:
                     log_error(f"Error applying template {tpl}: {e}")

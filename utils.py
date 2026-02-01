@@ -1,4 +1,3 @@
-import os
 from contextlib import contextmanager
 from typing import Optional, Callable, Generator
 from rich.console import Console
