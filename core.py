@@ -14,7 +14,7 @@ import subprocess
 from typing import Iterable, List, Tuple, Callable, Optional, Generator
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
-from utils import log_info, log_success, log_error, task_status
+from utils import log_info, log_success, log_error, TaskStatus
 
 DIETPI_ISO_URL = "https://dietpi.com/downloads/images/"
 TEMPLATES_FOLDER = os.path.join(os.path.dirname(__file__), 'templates')
@@ -185,7 +185,7 @@ class ImageProcessor:
         # If no templates provided, use default
         effective_templates = templates if templates is not None and len(templates) > 0 else [None]
 
-        with task_status("Configuring image"):
+        with TaskStatus("Configuring image"):
             for tpl in effective_templates:
                 try:
                     builder = ConfigBuilder(config, tpl)

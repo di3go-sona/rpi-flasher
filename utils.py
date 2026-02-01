@@ -12,22 +12,22 @@ from rich.progress import (
 
 CONSOLE = Console()
 
-@contextmanager
-def task_status(description: str):
-    """
-    Context manager that shows a spinner during the task 
-    and replaces it with a checkmark on success.
-    """
-    status = CONSOLE.status(f"[cyan]{description}...", spinner="dots")
-    status.start()
-    try:
-        yield status
-        status.stop()
-        CONSOLE.print(f"[green]✓[/green] {description}")
-    except Exception as e:
-        status.stop()
-        CONSOLE.print(f"[red]✗[/red] {description} failed")
-        raise e
+class TaskStatus:
+    def __init__(self, description: str):
+        self.description = description
+        self.status = CONSOLE.status(f"[cyan]{description}...", spinner="dots")
+
+    def __enter__(self):
+        self.status.start()
+        return self.status
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.status.stop()
+        if exc_type is None:
+            CONSOLE.print(f"[green]✓[/green] {self.description}")
+        else:
+            CONSOLE.print(f"[red]✗[/red] {self.description} failed")
+
 
 @contextmanager
 def task_progress(transient: bool = False) -> Generator[Progress, None, None]:

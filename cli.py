@@ -28,7 +28,7 @@ from utils import (
     CONSOLE, 
     task_progress, 
     update_progress_callback, 
-    task_status, 
+    TaskStatus, 
     log_info, 
     log_success, 
     log_error,
@@ -293,7 +293,7 @@ def flash(image, url, template_paths, config_path, dev, output, yes):
             templates=effective_templates
         )
         
-        with task_status(f"Unmounting {effective_dev}"):
+        with TaskStatus(f"Unmounting {effective_dev}"):
             DiskManager.unmount(effective_dev)
         
 
