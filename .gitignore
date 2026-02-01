@@ -1,6 +1,5 @@
 .vscode/
 .venv/
-input/
-output/
-scripts/
+docs
+configs/
 __pycache__/

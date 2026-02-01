@@ -13,14 +13,18 @@ import platform
 import subprocess
 from typing import Iterable, List, Tuple, Callable, Optional, Generator
 from bs4 import BeautifulSoup
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 DIETPI_ISO_URL = "https://dietpi.com/downloads/images/"
 TEMPLATES_FOLDER = os.path.join(os.path.dirname(__file__), 'templates')
 TMP_FOLDER = os.environ.get('TMP_FOLDER', tempfile.gettempdir())
 
+class GlobalConfig(BaseModel):
+    url: Optional[str] = None
+    device: Optional[str] = None
+    templates: List[str] = []
+
 class ImageConfig(BaseModel):
-    url: str
     password: str
     address: str
     mask: str
@@ -28,8 +32,12 @@ class ImageConfig(BaseModel):
     dns: str
     hostname: str
 
+class ProjectConfig(BaseModel):
+    global_config: GlobalConfig = Field(alias='global')
+    values: ImageConfig
+
     @classmethod
-    def from_yaml(cls, file_path: str) -> "ImageConfig":
+    def from_yaml(cls, file_path: str) -> "ProjectConfig":
         with open(file_path, 'r') as file:
             data = yaml.safe_load(file)
         return cls(**data)
@@ -101,7 +109,19 @@ class ArchiveManager:
 class ConfigBuilder:
     def __init__(self, config: ImageConfig, template_path: str = None):
         self.config = config
-        self.template_path = template_path or os.path.join(TEMPLATES_FOLDER, 'dietpi.txt.j2')
+        
+        if not template_path:
+             self.template_path = os.path.join(TEMPLATES_FOLDER, 'dietpi.txt.j2')
+        else:
+             # Try absolute/relative path first
+             if os.path.exists(template_path):
+                 self.template_path = template_path
+             # Try in TEMPLATES_FOLDER
+             elif os.path.exists(os.path.join(TEMPLATES_FOLDER, template_path)):
+                 self.template_path = os.path.join(TEMPLATES_FOLDER, template_path)
+             else:
+                 raise FileNotFoundError(f"Template not found: {template_path} (checked local and {TEMPLATES_FOLDER})")
+
         self._target_path = None
         self._template_content = None
         self._parse_template()
@@ -149,7 +169,7 @@ class ConfigBuilder:
 
 class ImageProcessor:
     @staticmethod
-    def configure_image(image_path: str, config: ImageConfig, output_path: str = None, template_path: str = None, log_callback: Callable[[str], None] = None) -> str:
+    def configure_image(image_path: str, config: ImageConfig, output_path: str = None, templates: List[str] = None, log_callback: Callable[[str], None] = None) -> str:
         if not os.path.exists(image_path):
             raise FileNotFoundError(f"Image not found: {image_path}")
 
@@ -161,11 +181,25 @@ class ImageProcessor:
         if final_path != image_path:
              shutil.copy(image_path, final_path)
         
-        builder = ConfigBuilder(config, template_path)
-        rendered_config = builder.render()
-        target_file = builder.get_target_path()
+        # If no templates provided, use default
+        effective_templates = templates if templates is not None and len(templates) > 0 else [None]
 
-        ImageProcessor._inject_file(final_path, target_file, rendered_config, log_callback)
+        for tpl in effective_templates:
+            try:
+                builder = ConfigBuilder(config, tpl)
+                rendered_config = builder.render()
+                target_file = builder.get_target_path()
+                
+                if log_callback:
+                    log_callback(f"Applying template: {os.path.basename(builder.template_path)} -> {target_file}")
+
+                ImageProcessor._inject_file(final_path, target_file, rendered_config, log_callback)
+            except Exception as e:
+                # If multiple templates, logging failure
+                if log_callback:
+                    log_callback(f"Error applying template {tpl}: {e}")
+                # We should probably raise exception to stop process if a config fails
+                raise e
         
         return final_path
 

@@ -17,6 +17,7 @@ from rich.progress import Progress, SpinnerColumn, DownloadColumn, TransferSpeed
 
 from core import (
     ImageConfig, 
+    ProjectConfig,
     Downloader, 
     ArchiveManager, 
     ImageProcessor, 
@@ -169,21 +170,22 @@ def download(url, output):
 def prepare_image(image_path, url, verbose):
     """Helper to get a local image path from either a local path or URL"""
     if url:
-        if verbose:
-            CONSOLE.print(f"[cyan]→[/cyan] Downloading image from {url}")
-        
         filename = url.split('/')[-1]
         download_path = os.path.join(TMP_FOLDER, filename)
         
         if not os.path.exists(download_path):
+            CONSOLE.print(f"[cyan]→[/cyan] Downloading {filename}...")
+            
+            # Ensure dir exists
+            os.makedirs(os.path.dirname(download_path), exist_ok=True)
+
             with create_progress() as progress:
                 task = progress.add_task(f"[cyan]Downloading", total=None)
                 Downloader.download(url, download_path, get_progress_callback(task, progress))
             
-            if verbose:
-                CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
-        elif verbose:
-            CONSOLE.print(f"[green]✓[/green] Image already downloaded at {download_path}")
+            CONSOLE.print(f"[green]✓[/green] Downloaded to {download_path}")
+        else:
+            CONSOLE.print(f"[cyan]→[/cyan] Using cached image: {download_path}")
         
         image_path = download_path
 
@@ -191,39 +193,40 @@ def prepare_image(image_path, url, verbose):
     if image_path.endswith('.xz'):
         extracted_path = image_path.replace('.xz', '')
         if not os.path.exists(extracted_path):
-            if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Extracting image")
+            CONSOLE.print(f"[cyan]→[/cyan] Extracting {os.path.basename(image_path)}...")
             
             with create_progress() as progress:
                 # File size unknown usually for lzma stream unless we seek
                 task = progress.add_task(f"[cyan]Extracting", total=None) 
                 ArchiveManager.extract_xz(image_path, extracted_path, get_progress_callback(task, progress))
             
-            if verbose:
-                CONSOLE.print(f"[green]✓[/green] Extracted to {extracted_path}")
-        elif verbose:
-            CONSOLE.print(f"[green]✓[/green] Image already extracted at {extracted_path}")
+            CONSOLE.print(f"[green]✓[/green] Extracted to {extracted_path}")
+        else:
+             if verbose:
+                CONSOLE.print(f"[cyan]→[/cyan] Using extracted image: {extracted_path}")
             
         return extracted_path
     
     return image_path
 
 
-@cli.command()
+@click.command()
 @click.option('--image', type=click.Path(exists=True), help='Path to local image file')
 @click.option('--url', help='URL to download image from')
 @click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path')
-@click.option('--values', type=click.Path(exists=True), required=True, help='Path to values YAML file')
+@click.option('--config', 'config_path', type=click.Path(exists=True), required=True, help='Path to configuration YAML file')
 @click.option('--output', type=click.Path(), help='Output path for processed image')
 @click.option('-v', '--verbose', is_flag=True, help='Verbose output')
-def build(image, url, template_paths, values, output, verbose):
+def build(image, url, template_paths, config_path, output, verbose):
     """Build a configured DietPi image"""
     try:
         # Load configuration from values file
-        config = ImageConfig.from_yaml(values)
+        project_config = ProjectConfig.from_yaml(config_path)
+        config = project_config.values
+        global_config = project_config.global_config
         
         # Determine effective URL (CLI flag overrides config)
-        effective_url = url if url else config.url
+        effective_url = url if url else global_config.url
 
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
@@ -248,13 +251,13 @@ def build(image, url, template_paths, values, output, verbose):
                      CONSOLE.print(f"[cyan]→[/cyan] {msg}")
 
         # Pick first template if multiple provided, or default
-        tpl = template_paths[0] if template_paths else None
+        effective_templates = list(template_paths) if template_paths else global_config.templates
         
         final_path = ImageProcessor.configure_image(
             base_image, 
             config, 
             output_path=output,
-            template_path=tpl,
+            templates=effective_templates,
             log_callback=log
         )
         
@@ -272,19 +275,21 @@ def build(image, url, template_paths, values, output, verbose):
 @click.option('--image', type=click.Path(exists=True), help='Path to local image file')
 @click.option('--url', help='URL to download image from')
 @click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path')
-@click.option('--values', type=click.Path(exists=True), required=True, help='Path to values YAML file')
-@click.option('--dev', required=True, help='Device path to flash to (e.g., /dev/disk4)')
+@click.option('--config', 'config_path', type=click.Path(exists=True), required=True, help='Path to configuration YAML file')
+@click.option('--dev', required=False, help='Device path to flash to (e.g., /dev/disk4)')
 @click.option('--output', type=click.Path(), help='Output path for processed image (optional)')
 @click.option('-v', '--verbose', is_flag=True, help='Verbose output')
 @click.option('-y', '--yes', is_flag=True, help='Skip confirmation prompt')
-def flash(image, url, template_paths, values, dev, output, verbose, yes):
+def flash(image, url, template_paths, config_path, dev, output, verbose, yes):
     """Build and flash a configured DietPi image to a device"""
     try:
         # Load configuration from values file
-        config = ImageConfig.from_yaml(values)
+        project_config = ProjectConfig.from_yaml(config_path)
+        config = project_config.values
+        global_config = project_config.global_config
         
         # Determine effective URL (CLI flag overrides config)
-        effective_url = url if url else config.url
+        effective_url = url if url else global_config.url
 
         if image and url:
             CONSOLE.print("[red]✗[/red] Cannot specify both --image and --url")
@@ -293,9 +298,14 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
         if not image and not effective_url:
             CONSOLE.print("[red]✗[/red] Either --image, --url, or a url in config must be specified")
             sys.exit(1)
+
+        effective_dev = dev if dev else global_config.device
+        if not effective_dev:
+             CONSOLE.print("[red]✗[/red] Device must be specified via --dev or config")
+             sys.exit(1)
         
         if not yes:
-            CONSOLE.print(f"[yellow]![/yellow] This will overwrite all data on {dev}")
+            CONSOLE.print(f"[yellow]![/yellow] This will overwrite all data on {effective_dev}")
             if not click.confirm("Continue?"):
                 return
         
@@ -314,43 +324,46 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
                      CONSOLE.print(f"[cyan]→[/cyan] {msg}")
              
         # Pick first template if multiple provided, or default
-        tpl = template_paths[0] if template_paths else None
+        effective_templates = list(template_paths) if template_paths else global_config.templates
 
         final_path = ImageProcessor.configure_image(
             base_image, 
             config, 
             output_path=output,
-            template_path=tpl,
+            templates=effective_templates,
             log_callback=log
         )
         
         if verbose:
             CONSOLE.print(f"[cyan]→[/cyan] Unmounting device partitions")
-        DiskManager.unmount(dev)
+        DiskManager.unmount(effective_dev)
         if verbose:
             CONSOLE.print(f"[green]✓[/green] Device unmounted")
         
         try:
             if verbose:
-                CONSOLE.print(f"[cyan]→[/cyan] Flashing to {dev}")
+                CONSOLE.print(f"[cyan]→[/cyan] Flashing to {effective_dev}")
             
             with create_progress(transient=True) as progress:
                 # Use total size from file
                 total = os.path.getsize(final_path)
                 task = progress.add_task(f"[cyan]Flashing", total=total)
-                DiskManager.flash(final_path, dev, get_progress_callback(task, progress))
+                DiskManager.flash(final_path, effective_dev, get_progress_callback(task, progress))
                 
-            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {effective_dev}")
         
         except PermissionError:
-            CONSOLE.print(f"[yellow]→[/yellow] Root privileges required for flashing to {dev}")
+            CONSOLE.print(f"[yellow]→[/yellow] Root privileges required for flashing to {effective_dev}")
             CONSOLE.print(f"[cyan]→[/cyan] Requesting sudo access...")
             
+            # Ensure sudo access before starting progress bar to avoid UI conflict
+            subprocess.run(['sudo', '-v'], check=True)
+
             # Usign sudo dd as a sink for the byte stream
             # This allows us to track progress in Python while writing with privileges
             dd_command = [
                 'sudo', 'dd',
-                f'of={dev}',
+                f'of={effective_dev}',
                 'bs=4M',
                 'conv=fsync'
             ]
@@ -390,7 +403,7 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
                         if process.returncode == 0:
                             # Ensure 100%
                             progress.update(task, completed=total_size)
-                            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+                            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {effective_dev}")
                         else:
                             # Read stderr for error message
                             stderr = process.stderr.read().decode('utf-8', errors='replace')
