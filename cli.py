@@ -307,8 +307,23 @@ def flash(image, url, template_paths, config_path, dev, output, yes):
         
         except PermissionError:
             log_warning(f"Root privileges required for flashing to {effective_dev}")
-            log_warning(f"Please run the script with sudo or as root.")
-            sys.exit(1)
+            
+            try:
+                # Re-run the script with sudo
+                log_info(f"Relaunching with sudo...")
+                
+                # Construct command with sudo
+                cmd = ['sudo', sys.executable] + sys.argv
+                
+                # We need to run this interactively to allow password prompt
+                ret = subprocess.call(cmd)
+                
+                if ret != 0:
+                   sys.exit(ret)
+                   
+            except Exception as e:
+                 log_error(f"Failed to elevate privileges: {e}")
+                 sys.exit(1)
             
             # REMOVED: SUDO DD FALLBACK
             # as per user request to not use dd and just open file
