@@ -14,6 +14,7 @@ import subprocess
 from typing import Iterable, List, Tuple, Callable, Optional, Generator
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
+from utils import log_info, log_success, log_error, task_status
 
 DIETPI_ISO_URL = "https://dietpi.com/downloads/images/"
 TEMPLATES_FOLDER = os.path.join(os.path.dirname(__file__), 'templates')
@@ -169,7 +170,7 @@ class ConfigBuilder:
 
 class ImageProcessor:
     @staticmethod
-    def configure_image(image_path: str, config: ImageConfig, output_path: str = None, templates: List[str] = None, log_callback: Callable[[str], None] = None) -> str:
+    def configure_image(image_path: str, config: ImageConfig, output_path: str = None, templates: List[str] = None) -> str:
         if not os.path.exists(image_path):
             raise FileNotFoundError(f"Image not found: {image_path}")
 
@@ -184,27 +185,23 @@ class ImageProcessor:
         # If no templates provided, use default
         effective_templates = templates if templates is not None and len(templates) > 0 else [None]
 
-        for tpl in effective_templates:
-            try:
-                builder = ConfigBuilder(config, tpl)
-                rendered_config = builder.render()
-                target_file = builder.get_target_path()
-                
-                if log_callback:
-                    log_callback(f"Applying template: {os.path.basename(builder.template_path)} -> {target_file}")
-
-                ImageProcessor._inject_file(final_path, target_file, rendered_config, log_callback)
-            except Exception as e:
-                # If multiple templates, logging failure
-                if log_callback:
-                    log_callback(f"Error applying template {tpl}: {e}")
-                # We should probably raise exception to stop process if a config fails
-                raise e
+        with task_status("Configuring image"):
+            for tpl in effective_templates:
+                try:
+                    builder = ConfigBuilder(config, tpl)
+                    rendered_config = builder.render()
+                    target_file = builder.get_target_path()
+                    
+                    log_info(f"Applying template: {os.path.basename(builder.template_path)} -> {target_file}")
+                    ImageProcessor._inject_file(final_path, target_file, rendered_config)
+                except Exception as e:
+                    log_error(f"Error applying template {tpl}: {e}")
+                    raise e
         
         return final_path
 
     @staticmethod
-    def _inject_file(image_path: str, filename: str, content: str, log_callback: Callable[[str], None] = None):
+    def _inject_file(image_path: str, filename: str, content: str):
         boot_partition_offset = ImageProcessor._locate_boot_partition(image_path)
         
         with fs.open_fs(f"fat://{image_path}?offset={boot_partition_offset}") as fat_fs:
@@ -219,16 +216,14 @@ class ImageProcessor:
             
             fat_fs.remove(target_path)
             
-            if log_callback:
-                log_callback(f"Writing configuration to {target_path}")
+            # log_info(f"Writing configuration to {target_path}")
 
             with fat_fs.open(target_path, 'wb') as config_file:
                 config_file.write(content.encode('utf-8'))
             
             # Simple check if file exists
             if fat_fs.exists(target_path):
-                 if log_callback:
-                    log_callback(f"Successfully wrote {target_path}")
+                 log_success(f"Successfully wrote {target_path}")
 
 
     @staticmethod
