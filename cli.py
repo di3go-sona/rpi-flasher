@@ -26,7 +26,7 @@ from core import (
 )
 from utils import (
     CONSOLE, 
-    create_progress, 
+    task_progress, 
     update_progress_callback, 
     task_status, 
     log_info, 
@@ -146,7 +146,7 @@ def download(url, output):
         
         log_info(f"Downloading from {url}")
         
-        with create_progress() as progress:
+        with task_progress() as progress:
             task = progress.add_task(f"[cyan]Downloading", total=None)
             Downloader.download(url, download_path, update_progress_callback(task, progress))
             
@@ -166,7 +166,7 @@ def prepare_image(image_path: str, url: str) -> str:
             # Ensure dir exists
             os.makedirs(os.path.dirname(download_path), exist_ok=True)
 
-            with create_progress() as progress:
+            with task_progress() as progress:
                 task = progress.add_task(f"[cyan]Downloading {filename}", total=None)
                 Downloader.download(url, download_path, update_progress_callback(task, progress))
             
@@ -180,7 +180,7 @@ def prepare_image(image_path: str, url: str) -> str:
     if image_path.endswith('.xz'):
         extracted_path = image_path.replace('.xz', '')
         if not os.path.exists(extracted_path):
-            with create_progress() as progress:
+            with task_progress() as progress:
                 # File size unknown usually for lzma stream unless we seek
                 task = progress.add_task(f"[cyan]Extracting {os.path.basename(image_path)}", total=None) 
                 ArchiveManager.extract_xz(image_path, extracted_path, update_progress_callback(task, progress))
@@ -297,7 +297,7 @@ def flash(image, url, template_paths, config_path, dev, output, yes):
             DiskManager.unmount(effective_dev)
         
         try:
-            with create_progress(transient=True) as progress:
+            with task_progress(transient=True) as progress:
                 # Use total size from file
                 total = os.path.getsize(final_path)
                 task = progress.add_task(f"[cyan]Flashing to {effective_dev}", total=total)

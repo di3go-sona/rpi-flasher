@@ -1,6 +1,6 @@
 import os
 from contextlib import contextmanager
-from typing import Optional, Callable
+from typing import Optional, Callable, Generator
 from rich.console import Console
 from rich.progress import (
     Progress, 
@@ -30,9 +30,12 @@ def task_status(description: str):
         CONSOLE.print(f"[red]✗[/red] {description} failed")
         raise e
 
-def create_progress(transient: bool = False) -> Progress:
-    """Creates a configured Rich Progress bar."""
-    return Progress(
+@contextmanager
+def task_progress(transient: bool = False) -> Generator[Progress, None, None]:
+    """
+    Context manager that yields a configured Rich Progress bar.
+    """
+    progress = Progress(
         SpinnerColumn(),
         "[progress.description]{task.description}",
         BarColumn(),
@@ -42,6 +45,8 @@ def create_progress(transient: bool = False) -> Progress:
         console=CONSOLE,
         transient=transient,
     )
+    with progress:
+        yield progress
 
 def update_progress_callback(task_id, progress: Progress) -> Callable[[int, int], None]:
     """Returns a callback function for updating the progress bar."""
