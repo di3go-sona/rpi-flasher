@@ -244,11 +244,15 @@ def build(image, url, template_paths, config_path, output, verbose):
             CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
         
         def log(msg):
-             if verbose: 
-                if "Successfully" in msg or "Written" in msg:
-                     CONSOLE.print(f"[green]✓[/green] {msg}")
-                else: 
-                     CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+            # Always show important steps
+            if "Applying template" in msg:
+                CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+            # Always show success
+            elif "Successfully" in msg:
+                CONSOLE.print(f"[green]✓[/green] {msg}")
+            # Other details only in verbose
+            elif verbose: 
+                CONSOLE.print(f"[cyan]→[/cyan] {msg}")
 
         # Pick first template if multiple provided, or default
         effective_templates = list(template_paths) if template_paths else global_config.templates
@@ -317,11 +321,15 @@ def flash(image, url, template_paths, config_path, dev, output, verbose, yes):
             CONSOLE.print(f"[cyan]→[/cyan] Configuring image")
             
         def log(msg):
-             if verbose:
-                if "Successfully" in msg or "Written" in msg:
-                     CONSOLE.print(f"[green]✓[/green] {msg}")
-                else: 
-                     CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+            # Always show important steps
+            if "Applying template" in msg:
+                CONSOLE.print(f"[cyan]→[/cyan] {msg}")
+            # Always show success
+            elif "Successfully" in msg:
+                CONSOLE.print(f"[green]✓[/green] {msg}")
+            # Other details only in verbose
+            elif verbose: 
+                CONSOLE.print(f"[cyan]→[/cyan] {msg}")
              
         # Pick first template if multiple provided, or default
         effective_templates = list(template_paths) if template_paths else global_config.templates
