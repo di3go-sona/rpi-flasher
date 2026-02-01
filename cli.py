@@ -346,56 +346,66 @@ def flash(image, url, template_paths, values, dev, output, verbose, yes):
             CONSOLE.print(f"[yellow]→[/yellow] Root privileges required for flashing to {dev}")
             CONSOLE.print(f"[cyan]→[/cyan] Requesting sudo access...")
             
+            # Usign sudo dd as a sink for the byte stream
+            # This allows us to track progress in Python while writing with privileges
             dd_command = [
                 'sudo', 'dd',
-                f'if={final_path}',
                 f'of={dev}',
                 'bs=4M',
-                'status=progress',
                 'conv=fsync'
             ]
             
             if verbose:
                 CONSOLE.print(f"[cyan]→[/cyan] Flashing with elevated privileges...")
             
-            # Start a new persistent progress bar for sudo dd
+            # Start a new persistent progress bar
             with create_progress() as progress:
                 total_size = os.path.getsize(final_path)
                 task = progress.add_task(f"[cyan]Flashing", total=total_size)
                 
-                process = subprocess.Popen(
-                    dd_command, 
-                    stderr=subprocess.PIPE, 
-                    universal_newlines=True
-                )
-                
-                # Parse dd output which uses \r for progress updates
-                buffer = ""
-                while True:
-                    char = process.stderr.read(1)
-                    if not char and process.poll() is not None:
-                        break
-                    
-                    if char in ('\r', '\n'):
-                        if buffer:
-                            # Try to extract bytes transferred
-                            # Example: 104857600 bytes (105 MB, 100 MiB) transferred...
-                            try:
-                                parts = buffer.strip().split()
-                                if len(parts) > 0 and parts[0].isdigit() and "bytes" in buffer:
-                                    bytes_done = int(parts[0])
-                                    progress.update(task, completed=bytes_done)
-                            except (ValueError, IndexError):
-                                pass
-                            buffer = ""
-                    else:
-                        buffer += char
+                with open(final_path, 'rb') as src_file:
+                    # Start dd process listening on stdin
+                    process = subprocess.Popen(
+                        dd_command, 
+                        stdin=subprocess.PIPE, 
+                        stderr=subprocess.PIPE
+                    )
 
-                if process.returncode == 0:
-                    progress.update(task, completed=total_size)
-                    CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
-                else:
-                    raise Exception(f"Flash failed with exit code {process.returncode}")
+                    try:
+                        copied = 0
+                        while True:
+                            chunk = src_file.read(4 * 1024 * 1024)
+                            if not chunk:
+                                break
+                            
+                            process.stdin.write(chunk)
+                            process.stdin.flush()
+                            copied += len(chunk)
+                            progress.update(task, completed=copied)
+                        
+                        # Close stdin to signal EOF to dd and wait for finish (fsync)
+                        process.stdin.close()
+                        process.wait()
+                        
+                        if process.returncode == 0:
+                            # Ensure 100%
+                            progress.update(task, completed=total_size)
+                            CONSOLE.print(f"[green]✓[/green] Successfully flashed to {dev}")
+                        else:
+                            # Read stderr for error message
+                            stderr = process.stderr.read().decode('utf-8', errors='replace')
+                            raise Exception(f"Flash failed with exit code {process.returncode}: {stderr}")
+
+                    except BrokenPipeError:
+                        stderr = process.stderr.read().decode('utf-8', errors='replace')
+                        raise Exception(f"Flash process interrupted: {stderr}")
+                    except Exception as e:
+                        # Ensure we don't leave zombie dd
+                        process.kill()
+                        raise e
+                    finally:
+                        if process.stdout: process.stdout.close()
+                        if process.stderr: process.stderr.close()
     
     except Exception as e:
         CONSOLE.print(f"[red]✗[/red] Error: {e}")
