@@ -87,7 +87,7 @@ class ArchiveManager:
                 # Try to Estimate size
                 try:
                     total_size = xz_file.seek(0, os.SEEK_END)
-                    xz_file.seek(0)
+                    xz_file.seek(0) # This is probably dumb as it might process the whole file twice
                 except:
                     total_size = 0 # Unknown size
 

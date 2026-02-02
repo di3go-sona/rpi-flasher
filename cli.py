@@ -26,8 +26,7 @@ from core import (
 )
 from utils import (
     CONSOLE, 
-    task_progress, 
-    update_progress_callback, 
+    TaskProgress, 
     TaskStatus, 
     log_info, 
     log_success, 
@@ -146,9 +145,9 @@ def download(url, output):
         
         log_info(f"Downloading from {url}")
         
-        with task_progress() as progress:
+        with TaskProgress() as progress:
             task = progress.add_task(f"[cyan]Downloading", total=None)
-            Downloader.download(url, download_path, update_progress_callback(task, progress))
+            Downloader.download(url, download_path, TaskProgress.create_callback(task, progress))
             
         log_success(f"Downloaded to {download_path}")
     
@@ -166,9 +165,9 @@ def prepare_image(image_path: str, url: str) -> str:
             # Ensure dir exists
             os.makedirs(os.path.dirname(download_path), exist_ok=True)
 
-            with task_progress() as progress:
+            with TaskProgress() as progress:
                 task = progress.add_task(f"[cyan]Downloading {filename}", total=None)
-                Downloader.download(url, download_path, update_progress_callback(task, progress))
+                Downloader.download(url, download_path, TaskProgress.create_callback(task, progress))
             
             log_success(f"Downloaded to {download_path}")
         else:
@@ -180,10 +179,10 @@ def prepare_image(image_path: str, url: str) -> str:
     if image_path.endswith('.xz'):
         extracted_path = image_path.replace('.xz', '')
         if not os.path.exists(extracted_path):
-            with task_progress() as progress:
+            with TaskProgress() as progress:
                 # File size unknown usually for lzma stream unless we seek
                 task = progress.add_task(f"[cyan]Extracting {os.path.basename(image_path)}", total=None) 
-                ArchiveManager.extract_xz(image_path, extracted_path, update_progress_callback(task, progress))
+                ArchiveManager.extract_xz(image_path, extracted_path, TaskProgress.create_callback(task, progress))
             
             log_success(f"Extracted to {extracted_path}")
         else:
@@ -297,11 +296,11 @@ def flash(image, url, template_paths, config_path, dev, output, yes):
             DiskManager.unmount(effective_dev)
         
 
-        with task_progress(transient=True) as progress:
+        with TaskProgress(transient=True) as progress:
             # Use total size from file
             total = os.path.getsize(final_path)
             task = progress.add_task(f"[cyan]Flashing to {effective_dev}", total=total)
-            DiskManager.flash(final_path, effective_dev, update_progress_callback(task, progress))
+            DiskManager.flash(final_path, effective_dev, TaskProgress.create_callback(task, progress))
             
         log_success(f"Successfully flashed to {effective_dev}")
     

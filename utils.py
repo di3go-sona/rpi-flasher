@@ -29,29 +29,36 @@ class TaskStatus:
             CONSOLE.print(f"[red]✗[/red] {self.description} failed")
 
 
-@contextmanager
-def task_progress(transient: bool = False) -> Generator[Progress, None, None]:
-    """
-    Context manager that yields a configured Rich Progress bar.
-    """
-    progress = Progress(
-        SpinnerColumn(),
-        "[progress.description]{task.description}",
-        BarColumn(),
-        DownloadColumn(),
-        TransferSpeedColumn(),
-        TimeRemainingColumn(),
-        console=CONSOLE,
-        transient=transient,
-    )
-    with progress:
-        yield progress
+class TaskProgress:
+    def __init__(self, transient: bool = False):
+        self.progress = Progress(
+            SpinnerColumn(),
+            "[progress.description]{task.description}",
+            BarColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeRemainingColumn(),
+            console=CONSOLE,
+            transient=transient,
+        )
 
-def update_progress_callback(task_id, progress: Progress) -> Callable[[int, int], None]:
-    """Returns a callback function for updating the progress bar."""
-    def callback(current: int, total: int):
-        progress.update(task_id, completed=current, total=total)
-    return callback
+    def __enter__(self):
+        self.progress.start()
+        return self.progress
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.progress.stop()
+
+    @staticmethod
+    def create_callback(task_id, progress: Progress) -> Callable[[int, int], None]:
+        """Returns a callback function for updating the progress bar."""
+        def callback(current: int, total: int):
+            progress.update(task_id, completed=current, total=total)
+        return callback
+
+
+
+
 
 def log_info(message: str):
     CONSOLE.print(f"[cyan]→[/cyan] {message}")
