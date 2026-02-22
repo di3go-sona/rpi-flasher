@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rpi-flasher"
+version = "0.1.0"
+description = "A command-line tool for managing, building, and flashing Raspberry Pi DietPi images."
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+authors = [
+    { name = "Diego", email = "diego@example.com" },
+]
+dependencies = [
+    "click",
+    "pyyaml",
+    "requests",
+    "beautifulsoup4",
+    "rich",
+    "pydantic",
+    "fs",
+    "lxml",
+    "jinja2",
+]
+
+[project.scripts]
+rpi-flasher = "rpi_flasher.cli:cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rpi_flasher"]
+
+[tool.hatch.envs.default]
+dependencies = [
+    "pytest",
+    "pytest-cov",
+]
+
+[tool.hatch.envs.default.scripts]
+test = "pytest {args:tests}"
+cov = "pytest --cov-report=term-missing --cov-config=pyproject.toml --cov=src/rpi_flasher --cov=tests {args:tests}"
+no-cov = "cov --no-cov {args:tests}"
+

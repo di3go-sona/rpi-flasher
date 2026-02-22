@@ -14,7 +14,7 @@ import subprocess
 from typing import Iterable, List, Tuple, Callable, Optional, Generator
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
-from utils import log_info, log_success, log_error, TaskStatus
+from .utils import log_info, log_success, log_error, TaskStatus
 
 DIETPI_ISO_URL = "https://dietpi.com/downloads/images/"
 TEMPLATES_FOLDER = os.path.join(os.path.dirname(__file__), 'templates')

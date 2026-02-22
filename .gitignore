@@ -1,5 +1,5 @@
+__pycache__/
 .vscode/
 .venv/
-docs
 configs/
-__pycache__/
+!configs/rpi.example.yaml

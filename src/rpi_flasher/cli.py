@@ -13,7 +13,7 @@ import yaml
 from pathlib import Path
 from rich.table import Table
 
-from core import (
+from .core import (
     ImageConfig, 
     ProjectConfig,
     Downloader, 
@@ -24,7 +24,7 @@ from core import (
     TEMPLATES_FOLDER, 
     TMP_FOLDER
 )
-from utils import (
+from .utils import (
     CONSOLE, 
     TaskProgress, 
     TaskStatus, 
@@ -193,7 +193,7 @@ def prepare_image(image_path: str, url: str) -> str:
     return image_path
 
 
-@click.command()
+@cli.command()
 @click.option('--image', type=click.Path(exists=True), help='Path to local image file')
 @click.option('--url', help='URL to download image from')
 @click.option('--template', 'template_paths', multiple=True, help='Template name (builtin) or path')
